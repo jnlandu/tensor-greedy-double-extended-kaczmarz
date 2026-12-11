@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 from scipy.io import mmread
 
 from utils import (device, dtype, SEED, OUTDIR, SS_DATA, METHODS, METHOD_STYLE,
-                   sparse_mtx_to_tensor, tgdbek_with_z_rse, save_fig,
+                   sparse_mtx_to_tensor, tgdbek_with_z_rse, save_fig, plot_block_sizes,
                    trek_algorithm, trebk_algorithm, tregbk_algorithm, make_partitions)
 import os
 
@@ -77,9 +77,8 @@ def main():
             print(f"    {method:<8}  IT={k:5}  CPU={t:.3f}s  RSE={rse:.3e}")
             all_rows.append((name, method, k, t, rse))
 
-        (_, k, h_tg, h_z_tg, th_tg), t = tgdbek_with_z_rse(A, B_t, T, Xls_t,
-                                                             eta=eta, tol=TOL,
-                                                             rcond=rcond_tgdbek)
+        (_, k, h_tg, h_z_tg, th_tg, h_u_tg, h_j_tg), t = tgdbek_with_z_rse(
+            A, B_t, T, Xls_t, eta=eta, tol=TOL, rcond=rcond_tgdbek)
         rse = float(h_tg[-1])
         hists["TGDBEK"] = h_tg; hists["TGDBEK_Z"] = h_z_tg
         time_hists["TGDBEK"] = th_tg
@@ -132,6 +131,9 @@ def main():
 
         plt.tight_layout()
         save_fig(fig, f"ex2-{name.lower()}-convergence")
+
+        # Greedy block sizes |U_k| (columns) and |J_k| (rows) per iteration
+        plot_block_sizes(h_u_tg, h_j_tg, n, m, f"ex2-{name.lower()}-block-sizes")
 
     # ── Summary table ─────────────────────────────────────────────────────────
     print(f"\n{'='*68}")
