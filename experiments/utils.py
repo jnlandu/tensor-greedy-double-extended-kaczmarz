@@ -10,6 +10,7 @@ import numpy as np
 import torch
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 import ssgetpy
 from scipy.io import mmread
 
@@ -104,7 +105,7 @@ def make_noise(B_clean, noise_level, seed):
 
 
 def tgdbek_with_z_rse(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
-    """Run TGDBEK tracking both X-RSE and Z-RSE (Z* = B - A·x_ls)."""
+    """Run TGDBEK tracking X-RSE, Z-RSE (Z* = B - A·x_ls) and the block sizes |U_k|, |J_k|."""
     from tensor_toolbox.tensorLinalg import (
         t_product as _tp, t_pinv_apply as _tpa,
         t_transpose as _tt, t_frobenius_norm as _tfn,
@@ -122,6 +123,7 @@ def tgdbek_with_z_rse(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
     x_hist = [float(rel_se(X, x_ls))]
     z_hist = [float(_tfn(Z - Z_star) ** 2) / z_denom]
     time_hist = [0.0]
+    u_hist, j_hist = [], []          # |U_k| (columns) and |J_k| (rows) per iteration
 
     t0 = time.time()
     with torch.no_grad():
@@ -130,6 +132,7 @@ def tgdbek_with_z_rse(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
             s_z = torch.sum(tAZ**2, dim=(1, 2)) / col_sq
             del tA, tAZ
             U = torch.where(s_z >= eta * torch.max(s_z))[0]; del s_z
+            u_hist.append(int(U.numel()))
             Au = A[:, U, :]
             Z  = Z - _tp(Au, _tpa(Au, Z, rcond=rcond))
             del Au, U
@@ -137,6 +140,7 @@ def tgdbek_with_z_rse(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
             R   = B - Z - _tp(A, X)
             s_x = torch.sum(R**2, dim=(1, 2)) / row_sq
             J   = torch.where(s_x >= eta * torch.max(s_x))[0]; del R, s_x
+            j_hist.append(int(J.numel()))
             Aj  = A[J, :, :]
             rhs = B[J,:,:] - Z[J,:,:] - _tp(Aj, X)
             X   = X + _tpa(Aj, rhs, rcond=rcond); del Aj, rhs, J
@@ -149,7 +153,8 @@ def tgdbek_with_z_rse(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
                 break
 
     return (X.cpu().numpy(), k + 1,
-            np.array(x_hist), np.array(z_hist), np.array(time_hist)), time.time() - t0
+            np.array(x_hist), np.array(z_hist), np.array(time_hist),
+            np.array(u_hist), np.array(j_hist)), time.time() - t0
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -212,14 +217,15 @@ def run_image_experiment(A, B, X_star, X_ls, T, eta, delta, tau, rcond_tgdbek):
     (X_tg2, k_tg2, h_tg2, _),     t_tg2 = tregbk_algorithm(A, B, T, X_ls, delta=delta,
         row_partitions=row_parts, tol=1e-5, rcond=1e-12, seed=SEED)
     print("  Running TGDBEK ...")
-    (X_tg,  k_tg,  h_tg,  h_z_tg, _), t_tg = tgdbek_with_z_rse(
+    (X_tg,  k_tg,  h_tg,  h_z_tg, _, h_u_tg, h_j_tg), t_tg = tgdbek_with_z_rse(
         A, B, T, X_ls, eta=eta, tol=1e-5, rcond=rcond_tgdbek)
 
     results = {
         "TREK":   dict(X=X_tr,  it=k_tr,  cpu=t_tr,  hist=h_tr),
         "TREBK":  dict(X=X_tb,  it=k_tb,  cpu=t_tb,  hist=h_tb),
         "TREGBK": dict(X=X_tg2, it=k_tg2, cpu=t_tg2, hist=h_tg2),
-        "TGDBEK": dict(X=X_tg,  it=k_tg,  cpu=t_tg,  hist=h_tg, z_hist=h_z_tg),
+        "TGDBEK": dict(X=X_tg,  it=k_tg,  cpu=t_tg,  hist=h_tg, z_hist=h_z_tg,
+                       u_hist=h_u_tg, j_hist=h_j_tg, dims=(m, n), eta=eta),
     }
 
     orig_np = np.clip(X_star.detach().cpu().numpy(), 0.0, 1.0)
@@ -251,6 +257,51 @@ def save_fig(fig, stem, subdir=""):
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"  Saved {path}")
+
+
+BLOCK_STYLE = {
+    "U": dict(color="tab:purple", linestyle="-",  label=r"$|U_k|$  (column slices)"),
+    "J": dict(color="tab:red",    linestyle="-",  label=r"$|J_k|$  (row slices)"),
+}
+
+
+def plot_block_sizes(u_hist, j_hist, n, m, stem, subdir=""):
+    """Plot the greedy block sizes |U_k| and |J_k| against the iteration index.
+
+    |U_k| ⊆ {1..n} and |J_k| ⊆ {1..m} live on different scales, so each gets its
+    own single-panel figure (never a twin y-axis), saved as "<stem>-U.png" and
+    "<stem>-J.png" for use as LaTeX subfigures. Panels carry no title: the
+    identification of the problem belongs to the subfigure caption. The dotted
+    line marks the mean over the run, the dashed line the maximal size.
+
+    Parameters
+    ----------
+    u_hist, j_hist : 1-D arrays of block sizes, one entry per iteration
+    n, m           : column / row dimension of A (upper bounds for |U_k|, |J_k|)
+    stem, subdir   : passed to save_fig, suffixed by "-U" / "-J"
+    """
+    for h, key, bound, bound_lbl, suffix in [
+        (u_hist, "U", n, f"$N_2$ = {n}", "U"),
+        (j_hist, "J", m, f"$N_1$ = {m}", "J"),
+    ]:
+        h = np.asarray(h, dtype=float)
+        it = np.arange(1, len(h) + 1)
+        st = BLOCK_STYLE[key]
+
+        fig, ax = plt.subplots(figsize=(6, 4))
+        ax.plot(it, h, color=st["color"], linestyle=st["linestyle"], linewidth=1.8,
+                markevery=max(1, len(h) // 20), marker="o", markersize=4,
+                label=st["label"])
+        ax.axhline(np.mean(h), color=st["color"], linestyle=":", linewidth=1.2,
+                   alpha=0.8, label=f"mean = {np.mean(h):.1f}")
+        ax.axhline(bound, color="k", linestyle="--", linewidth=1, alpha=0.6,
+                   label=bound_lbl)
+        ax.set_xlabel("Iteration $k$", fontsize=12)
+        ax.set_ylabel(st["label"], fontsize=12)
+        ax.set_ylim(bottom=0)
+        ax.yaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.legend(fontsize=9); ax.grid(True, alpha=0.3)
+        plt.tight_layout(); save_fig(fig, f"{stem}-{suffix}", subdir)
 
 
 def print_table(title, rows):
@@ -326,6 +377,12 @@ def save_image_grid(results, orig_np, blur_np, name, is_color, central_slice=Non
     ax4z.set_title(f"Z-iterate RSE (TGDBEK) — {name.upper()}", fontsize=11)
     ax4z.legend(fontsize=9); ax4z.grid(True, alpha=0.3)
     plt.tight_layout(); save_fig(fig4, f"{name}-convergence")
+
+    # Greedy block sizes |U_k| and |J_k| (TGDBEK)
+    tg = results["TGDBEK"]
+    if tg.get("u_hist") is not None:
+        m_, n_ = tg["dims"]
+        plot_block_sizes(tg["u_hist"], tg["j_hist"], n_, m_, f"{name}-block-sizes")
 
 
 # ══════════════════════════════════════════════════════════════════════════════

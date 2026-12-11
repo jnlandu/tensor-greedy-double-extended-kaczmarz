@@ -9,7 +9,8 @@ import torch
 import matplotlib.pyplot as plt
 
 from utils import (device, dtype, SEED, OUTDIR, METHODS, METHOD_STYLE,
-                   tgdbek_with_z_rse, save_fig, tgdbek_algorithm_faithful,
+                   tgdbek_with_z_rse, save_fig, plot_block_sizes,
+                   tgdbek_algorithm_faithful,
                    trek_algorithm, trebk_algorithm, tregbk_algorithm, make_partitions)
 
 
@@ -146,10 +147,13 @@ def main():
             (_, _, h, th), _ = fn(A_t, B_t, T, Xls_t, **kw)
             nd[method] = dict(h=h, t=th)
 
-        (_, _, h_tg, h_z, th_tg), _ = tgdbek_with_z_rse(A_t, B_t, T, Xls_t,
+        (_, _, h_tg, h_z, th_tg, h_u, h_j), _ = tgdbek_with_z_rse(A_t, B_t, T, Xls_t,
                                                            eta=ETA, tol=1e-5, rcond=1e-12)
-        nd["TGDBEK"] = dict(h=h_tg, t=th_tg, hz=h_z)
+        nd["TGDBEK"] = dict(h=h_tg, t=th_tg, hz=h_z, hu=h_u, hj=h_j)
         _conv_data[n_plot] = nd
+
+        # Greedy block sizes |U_k| (columns) and |J_k| (rows) per iteration
+        plot_block_sizes(h_u, h_j, n_plot, M, f"ex1-block-sizes-n{n_plot}")
 
     # Fig: RSE^X vs iteration
     fig3, axes3 = plt.subplots(1, 2, figsize=(12, 5))
@@ -194,7 +198,7 @@ def main():
         eps  = NOISE * torch.linalg.norm(B_clean) / (torch.linalg.norm(zeta) + 1e-12) * zeta
         B_t   = B_clean + eps
         Xls_t = tpa(A_t, B_t, rcond=1e-12)
-        (_, _, h_tg, h_z_tg, _), _ = tgdbek_with_z_rse(A_t, B_t, T, Xls_t,
+        (_, _, h_tg, h_z_tg, _, _, _), _ = tgdbek_with_z_rse(A_t, B_t, T, Xls_t,
                                                          eta=ETA, tol=1e-5, rcond=1e-12)
         _zrse_data[n_plot] = (h_tg, h_z_tg)
 
@@ -263,7 +267,7 @@ def main():
             (_, _, h, _), _ = fn(A_t, B_t, T, Xls_t, **kw)
             rates[method].append(_rate(h))
 
-        (_, _, h_tg, h_z_tg, _), _ = tgdbek_with_z_rse(A_t, B_t, T, Xls_t,
+        (_, _, h_tg, h_z_tg, _, _, _), _ = tgdbek_with_z_rse(A_t, B_t, T, Xls_t,
                                                          eta=ETA, tol=1e-5, rcond=1e-12)
         rates["TGDBEK"].append(_rate(h_tg))
         rates["TGDBEK_Z"].append(_rate(h_z_tg))

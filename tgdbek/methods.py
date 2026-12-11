@@ -15,6 +15,36 @@ from tensor_toolbox.tensorLinalg import (
 from tgdbek.utils import rel_se
 
 
+# Number of times the float64 fallback below was used (reset by the caller).
+PINV_FALLBACKS = 0
+
+
+def _pinv_apply(A_blk, Y, rcond):
+    """(A_blk)^dagger * Y under the t-product.
+
+    Uses t_pinv_apply (float32, on A's device). In rare cases the float32 SVD
+    inside torch.linalg.pinv does not converge (LinAlgError from gesdd), e.g. on
+    some row blocks of the Toeplitz blur operator of Example 4.3. The same
+    pseudoinverse is then computed in float64 on the CPU, slice by slice in
+    the Fourier domain, and cast back.
+    """
+    global PINV_FALLBACKS
+    # rcond=None: torch.linalg.pinv's default cutoff max(rows, cols) * eps
+    # (resolved here because t_pinv_apply passes rcond positionally).
+    if rcond is None:
+        rcond = max(A_blk.shape[0], A_blk.shape[1]) * torch.finfo(A_blk.dtype).eps
+    try:
+        return t_pinv_apply(A_blk, Y, rcond=rcond)
+    except torch.linalg.LinAlgError:
+        PINV_FALLBACKS += 1
+        Af = torch.fft.fft(A_blk.detach().cpu().double(), dim=2)
+        Yf = torch.fft.fft(Y.detach().cpu().double(), dim=2)
+        Xf = torch.stack([torch.linalg.pinv(Af[:, :, s], rcond=rcond) @ Yf[:, :, s]
+                          for s in range(Af.shape[2])], dim=2)
+        X = torch.fft.ifft(Xf, dim=2).real
+        return X.to(device=A_blk.device, dtype=A_blk.dtype)
+
+
 def tgdbek_algorithm_faithful(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
     """
     Faithful TGDBEK (per the latest screenshot with corrected J_k):
@@ -37,7 +67,8 @@ def tgdbek_algorithm_faithful(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
     x_ls : (n, k, p) tensor reference (e.g. least-squares solution)
     eta : greedy parameter in (0,1]
     tol : stopping threshold on RSE
-    rcond : rcond for torch.linalg.pinv
+    rcond : rcond for torch.linalg.pinv. None: PyTorch's default,
+            max(rows, cols) * eps of the dtype, for each Fourier slice.
 
     Returns (same style you use)
     -------
@@ -67,17 +98,18 @@ def tgdbek_algorithm_faithful(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
 
     t0 = time.time()
     with torch.no_grad():
+        # A^T does not change: form it once, outside the loop.
+        trans_A = t_transpose(A)      # (n, m, p)
+
         for iter_k in range(T):
 
             # =========================================================
             # Z-step: greedy set U_k (exactly as in the screenshot)
             # =========================================================
 
-            trans_A = t_transpose(A)      # (n, m, p)
             trans_A_Z = t_product(trans_A, Z) # (n, m, p) * (m, k, p) = (n, k, p)
             scores_z = torch.sum(trans_A_Z**2, dim=(1, 2)) / col_norms_sq
 
-            del trans_A   # to free memory
             del trans_A_Z  # to free memory
 
             eps_z = eta * torch.max(scores_z)
@@ -89,7 +121,7 @@ def tgdbek_algorithm_faithful(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
 
             # Block projection: Z <- Z - A_U * (A_U)^dagger * Z
             A_U = A[:, U_k, :]                 # (m, |U|, p)
-            W = t_pinv_apply(A_U, Z, rcond=rcond)  # (|U|, k, p) = (A_U)^dagger * Z
+            W = _pinv_apply(A_U, Z, rcond=rcond)  # (|U|, k, p) = (A_U)^dagger * Z
             Z = Z - t_product(A_U, W)          # (m, k, p)
 
             del W
@@ -107,14 +139,16 @@ def tgdbek_algorithm_faithful(A, B, T, x_ls, eta=0.9, tol=1e-5, rcond=1e-12):
             eps_x = eta * torch.max(scores_x)
             J_k = torch.where(scores_x >= eps_x)[0]
 
-            del R
             del scores_x
             del eps_x
 
             # Block correction: X <- X + (A_J)^dagger * (B_J - Z_J - A_J*X)
+            # The right-hand side is the J_k rows of R = B - Z - A*X, already
+            # formed above: no second t-product with A_J is needed.
             A_J = A[J_k, :, :]  # (|J|, n, p)
-            rhs = B[J_k, :, :] - Z[J_k, :, :] - t_product(A_J, X)  # (|J|, k, p)
-            dX = t_pinv_apply(A_J, rhs, rcond=rcond)               # (n, k, p)
+            rhs = R[J_k, :, :]  # (|J|, k, p)
+            del R
+            dX = _pinv_apply(A_J, rhs, rcond=rcond)               # (n, k, p)
             X = X + dX
 
             del A_J
