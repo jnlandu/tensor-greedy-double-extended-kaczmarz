@@ -9,7 +9,7 @@ revision_pf_figures.py — figures for Algorithm 2 (pseudoinverse-free TGDBEK, E
                       cached in results/figures/cache-pf.pkl)
   pf-eta.pdf          IT of Algorithm 2 vs eta, both steps, on every problem (from ex-pf.json)
 
-Usage:  python revision_pf_figures.py [--replot] [--dest DIR]
+Usage:  python revision_pf_figures.py [--replot] [--dest DIR] [--data ex-pf-cgls.json]
 """
 import argparse, json, os, shutil
 import numpy as np
@@ -36,6 +36,7 @@ fs.STYLE["PF-a"] = dict(color=fs.SLOTS[5], linestyle="-", marker="P", zorder=4)
 fs.STYLE["PF-s"] = dict(color=fs.SLOTS[5], linestyle=(0, (4, 1.5)), marker="X", zorder=4)
 ORDER = ["TGDBEK", "PF-a", "PF-s", "TREABK"]
 DEST = None
+DATA = "ex-pf.json"          # --data ex-pf-cgls.json: the same-session run with t-CGLS
 
 
 def save(fig, stem):
@@ -91,7 +92,7 @@ def run_four(A, B, T, X_ls, tol, eta_tg, alpha):
 
 
 def run_traced():
-    pf = load("ex-pf.json")
+    pf = load(DATA)
     runs = {}
     print("  dense n = 80", flush=True)
     A, B, X_ls = dense_problem(80)
@@ -117,7 +118,7 @@ def run_traced():
 # figures
 # ─────────────────────────────────────────────────────────────────────────────
 def plot_dense():
-    d = load("ex-pf.json")["dense"]
+    d = load(DATA)["dense"]
     Ns = d["setup"]["N_vals"]
     key = {"TGDBEK": "TGDBEK", "TREABK": "TREABK",
            "PF-a": f"PF-a eta={ETA_PF}", "PF-s": f"PF-s eta={ETA_PF}"}
@@ -160,7 +161,7 @@ def plot_convergence(runs):
 
 
 def plot_eta():
-    d = load("ex-pf.json")
+    d = load(DATA)
     etas = d["sparse"]["setup"]["etas"]
     panels = [("Dense, $n=80$", d["dense"]["per_n"]["80"]["results"], 800, True)]
     for grp in ("sparse", "images"):
@@ -209,8 +210,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--replot", action="store_true", help="plot from the cached runs")
     ap.add_argument("--dest", default=None)
+    ap.add_argument("--data", default="ex-pf.json")
     a = ap.parse_args()
     DEST = a.dest
+    DATA = a.data
     if DEST:
         os.makedirs(DEST, exist_ok=True)
     fs.use()

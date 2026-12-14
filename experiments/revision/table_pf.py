@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""LaTeX rows for the Algorithm 2 table of the v2 paper (from results/ex-pf.json)."""
+"""LaTeX rows for the Algorithm 2 table of the v2 paper.
+Usage: python table_pf.py [ex-pf.json | ex-pf-cgls.json]   (file in results/)"""
 import json, os
 import numpy as np
 
-F = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", "ex-pf.json")
+import sys
+F = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results",
+                 sys.argv[1] if len(sys.argv) > 1 else "ex-pf.json")
 d = json.load(open(F))
 ETA = 0.1
 COLS = ["TGDBEK", f"PF-a eta={ETA}", f"PF-s eta={ETA}", "TREABK"]

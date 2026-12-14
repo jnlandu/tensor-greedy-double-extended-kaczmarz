@@ -16,8 +16,10 @@ Algorithm 2 is run for eta = 0.1, ..., 1.0 with both steps. In the same session,
 TGDBEK (eta of the tables) and TREABK (alpha of the tables) are re-run, so that
 the CPU times are comparable.
 
-Usage:  python revision_pf.py [--only dense,sparse,images]
+Usage:  python revision_pf.py [--only dense,sparse,images] [--baselines] [--out FILE]
 Output: results/ex-pf.json (saved after every problem)
+        --baselines also runs t-CGLS and the direct solve in the same session
+        (default output then: results/ex-pf-cgls.json)
 """
 import argparse, json, os
 import numpy as np
@@ -35,6 +37,7 @@ from tgdbeak import tgdbeak
 ETAS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 STEPS = {"PF-a": "adaptive", "PF-s": "sd"}
 OUTF = os.path.join(rb.OUT, "ex-pf.json")
+BASELINES = False
 
 
 def summarize(k, t, h, X=None, X_true=None, tol=None, sizes=None):
@@ -61,6 +64,11 @@ def run_problem(A, B, X_ls, T, tol, eta_tg, alpha, X_true=None, label=""):
     (X, k, h, _), t = treabk_algorithm(A, B, T, X_ls, row_partitions=rp, col_partitions=cp,
                                         alpha=alpha, tol=tol, seed=SEED)
     res["TREABK"] = dict(alpha=alpha, **summarize(k, t, h, X, X_true, tol))
+    if BASELINES:
+        k, t, h, X = rb.t_cgls(A, B, T, X_ls, tol=tol, return_X=True)
+        res["t-CGLS"] = summarize(k, t, h, X, X_true, tol)
+        t, X = rb.direct_solve_time(A, B, rcond=rb._rc(1e-12))
+        res["Direct"] = summarize(1, t, [float(rae.rel_se(X, X_ls))], X, X_true, tol)
     for name, step in STEPS.items():
         for eta in ETAS:
             ((X, k, h, _), t), sizes = tgdbeak(A, B, T, X_ls, eta=eta, tol=tol, step=step,
@@ -155,9 +163,15 @@ def images(out):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="dense,sparse,images")
-    which = ap.parse_args().only.split(",")
+    ap.add_argument("--baselines", action="store_true")
+    ap.add_argument("--out", default=None)
+    args = ap.parse_args()
+    which = args.only.split(",")
+    BASELINES = args.baselines
+    OUTF = os.path.join(rb.OUT, args.out) if args.out else \
+        os.path.join(rb.OUT, "ex-pf-cgls.json" if BASELINES else "ex-pf.json")
     out = json.load(open(OUTF)) if os.path.exists(OUTF) else {}
-    out["meta"] = dict(device=str(device), dtype=str(dtype), steps=STEPS)
+    out["meta"] = dict(device=str(device), dtype=str(dtype), steps=STEPS, baselines=BASELINES)
     for part, fn in [("dense", dense), ("sparse", sparse), ("images", images)]:
         if part in which:
             fn(out)

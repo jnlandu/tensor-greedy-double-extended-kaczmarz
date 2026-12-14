@@ -35,18 +35,21 @@ environment variable `TGDBEK_IMGS` to its folder. The gray phantom is generated.
 
 | Script | Paper | Output (`results/`) |
 |---|---|---|
-| `revision_baselines.py --example dense --rcond auto` | Table 1, Table 5 (dense rows) | `ex1-dense-auto.json` |
-| `revision_baselines.py --example sparse --rcond auto` | Table 2, Table 5 (sparse rows) | `ex2-sparse-auto.json` |
-| `revision_baselines.py --example images --rcond auto` | Tables 3, 4, Table 5 (images) | `ex3-ex4-images-auto.json` |
-| `revision_baselines.py --example eta-dense --rcond auto` | Table 6, Fig. 11 | `ex5-eta-dense-auto.json` |
-| `revision_baselines.py --example eta-sparse --rcond auto` | Table 7 | `ex5-eta-sparse-auto.json` |
-| `revision_baselines.py --example eta-images --rcond auto` | Table 7 | `ex5-eta-images-auto.json` |
+| `revision_baselines.py --example dense --rcond auto` | Table 1 | `ex1-dense-auto.json` |
+| `revision_baselines.py --example sparse --rcond auto` | Table 2 | `ex2-sparse-auto.json` |
+| `revision_baselines.py --example images --rcond auto` | Tables 3, 4 | `ex3-ex4-images-auto.json` |
+| `revision_baselines.py --example eta-dense --rcond auto` | Table 5, Fig. 11 | `ex5-eta-dense-auto.json` |
+| `revision_baselines.py --example eta-sparse --rcond auto` | Table 6 | `ex5-eta-sparse-auto.json` |
+| `revision_baselines.py --example eta-images --rcond auto` | Table 6 | `ex5-eta-images-auto.json` |
 | `revision_figures.py` | Figs. 2–11 | `figures/` |
 | `diag_nos5.py` | Example 4.2: cutoffs on `nos5` | `diag-nos5.json` |
 | `revision_nos5_precision.py` | Table 2: `nos5` with cutoff 1e-2 and in double precision | `nos5-precision.json` |
-| `revision_pf.py` | Table 8 (Algorithm 2, η = 0.1, …, 1.0) | `ex-pf.json` |
-| `revision_pf_figures.py` | Figs. 12–14 | `figures/` |
-| `table_pf.py`, `summarize_pf.py` | LaTeX rows of Table 8, η sweep of Algorithm 2 | printed |
+| `revision_pf.py --baselines` | Tables 7 and 8: TGDBEK, TREABK, Algorithm 2 (η = 0.1, …, 1.0, both steps), t-CGLS and the direct solve, in one session | `ex-pf-cgls.json` |
+| `revision_pf.py` | the same without t-CGLS and the direct solve (an earlier run; same iteration counts) | `ex-pf.json` |
+| `revision_pf_figures.py --data ex-pf-cgls.json` | Figs. 12–14 | `figures/` |
+| `table_pf.py ex-pf-cgls.json` | LaTeX rows of Table 7 (Algorithm 2 with η = 0.1) | printed |
+| `table_krylov.py` | LaTeX rows of Table 8 (t-CGLS and the direct solve; Algorithm 2 with the η and step of smallest CPU) | printed |
+| `summarize_pf.py` | η sweep of Algorithm 2 | printed |
 
 `tgdbeak.py` implements Algorithm 2 (the pseudoinverse-free variant), with the step
 `t_k^a` (`step="adaptive"`) or `t_k^s` (`step="sd"`). `figstyle.py` is the common plotting
